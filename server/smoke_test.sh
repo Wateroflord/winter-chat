@@ -558,6 +558,71 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/collections/runner_
 [ "$code" = "403" ] || [ "$code" = "400" ] || fail "раннер: рекорд записали в обход сервера ($code)"
 ok "Зимний раннер: рекорды друзей"
 
+# «Рисуй и угадывай»: слово видит только художник, угадавшие получают очки
+DG=$(curl -s -X POST $B/api/wc/draw/create -H "Authorization: $T1" -H "$J" -d "{\"chat\":\"$SG\"}" | jq -r .id)
+[ -n "$DG" ] && [ "$DG" != "null" ] || fail "рисовалка: игра не создалась"
+for T in "$T2" "$T3"; do curl -s -o /dev/null -X POST $B/api/wc/draw/join -H "Authorization: $T" -H "$J" -d "{\"game\":\"$DG\"}"; done
+curl -s -X POST $B/api/wc/draw/start -H "Authorization: $T1" -H "$J" -d "{\"game\":\"$DG\"}" | jq -e .ok >/dev/null || fail "рисовалка: старт"
+DR=$(curl -s $B/api/collections/draw_games/records/$DG -H "Authorization: $T2" | tee /tmp/dg.json | jq -r .drawer)
+jq -e '.status=="choosing" and .secret==null' /tmp/dg.json >/dev/null || fail "рисовалка: выбор слова / тайна видна"
+DT=""; GT=()
+for i in 0 1 2; do if [ "${UIDS[$i]}" = "$DR" ]; then DT=${TOK[$i]}; else GT+=("${TOK[$i]}"); fi; done
+[ -n "$DT" ] || fail "рисовалка: художник не из игроков"
+curl -s "$B/api/wc/draw/secret?game=$DG" -H "Authorization: ${GT[0]}" | jq -e '.choices==null' >/dev/null || fail "рисовалка: слова видны не художнику"
+WORD=$(curl -s "$B/api/wc/draw/secret?game=$DG" -H "Authorization: $DT" | jq -r '.choices[0]')
+[ -n "$WORD" ] && [ "$WORD" != "null" ] || fail "рисовалка: нет слов у художника"
+curl -s -X POST $B/api/wc/draw/choose -H "Authorization: $DT" -H "$J" -d "{\"game\":\"$DG\",\"index\":0}" | jq -e .ok >/dev/null || fail "рисовалка: выбор"
+curl -s -X POST $B/api/wc/draw/stroke -H "Authorization: $DT" -H "$J" -d "{\"game\":\"$DG\",\"strokes\":[{\"c\":1,\"w\":1,\"p\":[10,10,500,500]}]}" | jq -e .ok >/dev/null || fail "рисовалка: штрих"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/draw/stroke -H "Authorization: ${GT[0]}" -H "$J" -d "{\"game\":\"$DG\",\"strokes\":[{\"c\":1,\"w\":1,\"p\":[1,1,2,2]}]}")
+[ "$code" = "400" ] || fail "рисовалка: рисует не художник ($code)"
+curl -s -o /dev/null -X POST $B/api/wc/draw/guess -H "Authorization: ${GT[0]}" -H "$J" -d "{\"game\":\"$DG\",\"text\":\"не то слово\"}"
+for T in "${GT[@]}"; do curl -s -o /dev/null -X POST $B/api/wc/draw/guess -H "Authorization: $T" -H "$J" --data-binary "$(jq -n --arg g "$DG" --arg t "$WORD" '{game:$g,text:$t}')"; done
+curl -s $B/api/collections/draw_games/records/$DG -H "Authorization: $T1" | jq -e ".status==\"reveal\" and .word_shown==\"$WORD\" and (.strokes|length)==1 and .scores[\"$DR\"]==40" >/dev/null || fail "рисовалка: раунд по угадыванию"
+curl -s -X POST $B/api/wc/draw/close -H "Authorization: $T1" -H "$J" -d "{\"game\":\"$DG\"}" | jq -e '.deleted==true' >/dev/null || fail "рисовалка: закрыть"
+ok "Рисуй и угадывай: тайное слово, штрихи, угадывание"
+
+# Викторина: вопрос виден, правильный ответ — нет
+QG=$(curl -s -X POST $B/api/wc/quiz/create -H "Authorization: $T1" -H "$J" -d "{\"chat\":\"$SG\"}" | jq -r .id)
+curl -s -o /dev/null -X POST $B/api/wc/quiz/join -H "Authorization: $T2" -H "$J" -d "{\"game\":\"$QG\"}"
+curl -s -X POST $B/api/wc/quiz/start -H "Authorization: $T1" -H "$J" -d "{\"game\":\"$QG\",\"cat\":\"dota\"}" | jq -e .ok >/dev/null || fail "викторина: старт"
+curl -s $B/api/collections/quiz_games/records/$QG -H "Authorization: $T2" | jq -e '.status=="question" and (.q.options|length)==4 and .q.total==10 and .secret==null' >/dev/null || fail "викторина: вопрос"
+for T in "$T1" "$T2"; do curl -s -o /dev/null -X POST $B/api/wc/quiz/answer -H "Authorization: $T" -H "$J" -d "{\"game\":\"$QG\",\"index\":0}"; done
+curl -s $B/api/collections/quiz_games/records/$QG -H "Authorization: $T1" | jq -e '.status=="reveal" and (.last.correct|type)=="number"' >/dev/null || fail "викторина: ответы всех → показ ответа"
+ok "Викторина"
+
+# Достижения: после «Шпиона» выше есть хотя бы «Невидимка» и «Детектив»
+curl -s "$B/api/wc/achievements" -H "Authorization: $T1" | jq -e '(.defs|length) > 15' >/dev/null || fail "достижения: список"
+curl -s -G "$B/api/collections/achievements/records" --data-urlencode "filter=code='spy_win'" -H "Authorization: $T2" | jq -e '.totalItems>=1' >/dev/null || fail "достижения: шпион"
+curl -s -G "$B/api/collections/achievements/records" --data-urlencode "filter=code='spy_catch'" -H "Authorization: $T2" | jq -e '.totalItems>=1' >/dev/null || fail "достижения: детектив"
+ok "Достижения"
+
+# Личные копии: видит только хозяин, файл без ключа не скачать
+echo '{"kbju":1}' > /tmp/backup.json
+BK=$(curl -s -X POST $B/api/collections/user_backups/records -H "Authorization: $T1" -F "owner=$U1" -F "app=kbju" -F "file=@/tmp/backup.json" | jq -r .id)
+[ -n "$BK" ] && [ "$BK" != "null" ] || fail "копии: загрузка"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/collections/user_backups/records -H "Authorization: $T2" -F "owner=$U1" -F "app=kbju" -F "file=@/tmp/backup.json")
+[ "$code" = "400" ] || [ "$code" = "403" ] || fail "копии: записали за другого ($code)"
+curl -s "$B/api/collections/user_backups/records" -H "Authorization: $T2" | jq -e '.totalItems==0' >/dev/null || fail "копии: видны чужим"
+BF=$(curl -s "$B/api/collections/user_backups/records/$BK" -H "Authorization: $T1" | jq -r .file)
+code=$(curl -s -o /dev/null -w '%{http_code}' "$B/api/files/user_backups/$BK/$BF")
+[ "$code" != "200" ] || fail "копии: файл скачивается без ключа"
+FT=$(curl -s -X POST $B/api/files/token -H "Authorization: $T1" | jq -r .token)
+curl -s "$B/api/files/user_backups/$BK/$BF?token=$FT" | jq -e '.kbju==1' >/dev/null || fail "копии: скачать с ключом"
+ok "Личные резервные копии"
+
+# Забег дня и дни рождения
+TODAY=$(date -u +%F)
+curl -s -X POST $B/api/wc/runner/daily -H "Authorization: $T1" -H "$J" -d "{\"day\":\"$TODAY\",\"score\":700,\"ghost\":\"AAAA\"}" | jq -e '.best==700' >/dev/null || fail "забег дня"
+curl -s -X POST $B/api/wc/runner/daily -H "Authorization: $T1" -H "$J" -d "{\"day\":\"$TODAY\",\"score\":300,\"ghost\":\"BBBB\"}" | jq -e '.best==700' >/dev/null || fail "забег дня: рекорд затёрся"
+curl -s -G "$B/api/collections/runner_daily/records" --data-urlencode "filter=day='$TODAY'" -H "Authorization: $T2" | jq -e '.items[0].ghost=="AAAA" and .items[0].tries==2' >/dev/null || fail "забег дня: призрак"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/runner/daily -H "Authorization: $T1" -H "$J" -d '{"day":"2001-01-01","score":5}')
+[ "$code" = "400" ] || fail "забег дня: старый день ($code)"
+curl -s -X PATCH $B/api/collections/users/records/$U2 -H "Authorization: $T2" -H "$J" -d '{"birthday":"12-31"}' | jq -e '.birthday=="12-31"' >/dev/null || fail "день рождения: сохранить"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH $B/api/collections/users/records/$U2 -H "Authorization: $T2" -H "$J" -d '{"birthday":"31 декабря"}')
+[ "$code" = "400" ] || fail "день рождения: неверный формат ($code)"
+curl -s $B/api/wc/birthdays -H "Authorization: $T1" | jq -e "map(select(.user==\"$U2\"))[0].in >= 0" >/dev/null || fail "дни рождения: список"
+ok "Забег дня и дни рождения"
+
 # Код приглашения длинный, перебор упирается в лимит
 echo "$INVITE" | grep -Eq '^[A-Z]+-[A-Z0-9]{4}-[A-Z0-9]{4}$' || fail "короткий код приглашения: $INVITE"
 limited=0

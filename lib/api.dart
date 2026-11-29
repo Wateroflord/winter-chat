@@ -289,6 +289,7 @@ class Api extends ChangeNotifier {
   }
 
   String nameOf(String userId) {
+    if (userId.isEmpty) return '❄ Winter Hub'; // сообщения от сервера: новости хаба, дни рождения
     final u = users[userId];
     if (u == null) return 'Кто-то';
     final n = u.getStringValue('name').trim();

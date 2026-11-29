@@ -13,6 +13,7 @@ import '../theme.dart';
 import '../util.dart';
 import '../widgets/avatar.dart';
 import '../widgets/color_picker.dart';
+import 'achievements_tab.dart';
 import 'appearance_screen.dart';
 import 'chat_screen.dart';
 import 'home_screen.dart';
@@ -170,6 +171,11 @@ class _ProfileViewState extends State<_ProfileView> {
                       ),
                     ),
                   ],
+                  if (birthdayText(u?.getStringValue('birthday') ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text('🎂 ${birthdayText(u!.getStringValue('birthday'))}', style: W.body),
+                  ],
+                  AchievementBadges(userId: id),
                   if (bio.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     Text('О СЕБЕ', style: W.small.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.6)),
@@ -442,6 +448,20 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                     ])
                       ChoiceChip(label: Text(label), selected: _clearAfter == d, onSelected: (_) => setState(() => _clearAfter = d)),
                   ],
+                ),
+                const SizedBox(height: 18),
+                Text('ДЕНЬ РОЖДЕНИЯ', style: W.small.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+                const SizedBox(height: 4),
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          final v = await pickBirthday(context, me.getStringValue('birthday'));
+                          if (v == null || !context.mounted) return;
+                          if (await saveBirthday(context, v)) setState(() => me = Api.I.users[Api.I.myId] ?? me);
+                        },
+                  icon: const Text('🎂'),
+                  label: Text(birthdayText(me.getStringValue('birthday')).isEmpty ? 'Указать (друзья увидят и поздравят)' : birthdayText(me.getStringValue('birthday'))),
                 ),
                 const SizedBox(height: 18),
                 Text('О СЕБЕ', style: W.small.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.6)),

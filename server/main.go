@@ -113,6 +113,9 @@ func main() {
 	registerBoardsHooks(app)
 	registerFriendsHooks(app)
 	registerExtrasHooks(app)
+	registerAchievementHooks(app)
+	registerAnnounceHooks(app)
+	registerBackupHooks(app)
 	registerRoutes(app)
 
 	lk := newLiveKit(app)
@@ -157,6 +160,21 @@ func main() {
 		if err := ensureRunnerSchema(se.App); err != nil {
 			return fmt.Errorf("подготовка рекордов «Зимнего раннера»: %w", err)
 		}
+		for _, step := range []struct {
+			what string
+			fn   func(core.App) error
+		}{
+			{"достижений", ensureAchievementsSchema},
+			{"«Рисуй и угадывай»", func(a core.App) error { return ensurePartySchema(a, drawSpec) }},
+			{"викторины", func(a core.App) error { return ensurePartySchema(a, quizSpec) }},
+			{"дней рождения", ensureBirthdayField},
+			{"резервных копий", ensureBackupsSchema},
+			{"«Забега дня»", ensureRunnerDailySchema},
+		} {
+			if err := step.fn(se.App); err != nil {
+				return fmt.Errorf("подготовка %s: %w", step.what, err)
+			}
+		}
 		if err := ensureSuperuser(se.App); err != nil {
 			return fmt.Errorf("создание администратора: %w", err)
 		}
@@ -168,6 +186,14 @@ func main() {
 		se.App.Cron().MustAdd("winter-games-cleanup", "*/10 * * * *", func() { cleanupGames(se.App) })
 		se.App.Cron().MustAdd("winter-spy", "* * * * *", func() { spyCron(se.App) })
 		se.App.Cron().MustAdd("winter-watch-cleanup", "17 * * * *", func() { watchCleanup(se.App) })
+		se.App.Cron().MustAdd("winter-party-cleanup", "*/10 * * * *", func() {
+			partyCleanup(se.App, "draw_games")
+			partyCleanup(se.App, "quiz_games")
+		})
+		// Новости хаба и дни рождения — в группу «📢 Winter Hub».
+		se.App.Cron().MustAdd("winter-hub-news", "41 * * * *", func() { checkHubNews(se.App) })
+		se.App.Cron().MustAdd("winter-birthdays", "7 * * * *", func() { checkBirthdays(se.App) })
+		se.App.Cron().MustAdd("winter-runner-daily", "15 0 * * *", func() { runnerDailyChampion(se.App) })
 		// Автокопия базы раз в сутки (проверка каждый час — ноутбук ночью может быть выключен).
 		se.App.Cron().MustAdd("winter-backup", "23 * * * *", func() { autoBackupIfDue(se.App) })
 		go func() {
