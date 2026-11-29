@@ -167,6 +167,7 @@ func registerWatchRoutes(se *core.ServeEvent) {
 			return err
 		}
 		if changed {
+			unlock(e.App, me, "watch_host")
 			if msgs, err := e.App.FindCollectionByNameOrId("messages"); err == nil {
 				m := core.NewRecord(msgs)
 				m.Set("chat", b.Chat)

@@ -10,6 +10,7 @@ import '../dota.dart';
 import '../theme.dart';
 import '../util.dart';
 import '../widgets/avatar.dart';
+import 'achievements_tab.dart';
 import 'chat_screen.dart' show askText, confirm, openUrl;
 import 'friends_logic.dart';
 
@@ -20,14 +21,14 @@ String _err(Object e) {
   return Api.errorText(e);
 }
 
-/// Раздел «Друзья»: игровые вечера, статистика Dota, Winter Cloud, рейтинг шахмат на четверых.
+/// Раздел «Друзья»: игровые вечера, статистика Dota, Winter Cloud, шахматы на четверых, награды и дни рождения.
 class FriendsScreen extends StatelessWidget {
   const FriendsScreen({super.key, this.tab = 0});
   final int tab;
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-        length: 4,
+        length: 5,
         initialIndex: tab,
         child: Scaffold(
           appBar: AppBar(
@@ -37,9 +38,10 @@ class FriendsScreen extends StatelessWidget {
               Tab(text: '📊 Dota'),
               Tab(text: '☁ Облако'),
               Tab(text: '♟ Шахматы'),
+              Tab(text: '🏆 Награды'),
             ]),
           ),
-          body: const TabBarView(children: [NightsTab(), DotaTab(), CloudTab(), Chess4Tab()]),
+          body: const TabBarView(children: [NightsTab(), DotaTab(), CloudTab(), Chess4Tab(), AchievementsTab()]),
         ),
       );
 }

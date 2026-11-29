@@ -205,14 +205,19 @@ func registerSpyRoutes(se *core.ServeEvent) {
 			}
 			me := e.Auth.Id
 			deleted := false
+			var finished *core.Record
 			err := e.App.RunInTransaction(func(tx core.App) error {
 				g, err := load(tx, b.Game, me)
 				if err != nil {
 					return err
 				}
 				spyTimeUp(g)
+				wasDone := g.GetString("status") == "done"
 				if err := fn(tx, g, me, b); err != nil {
 					return err
+				}
+				if !wasDone && g.GetString("status") == "done" {
+					finished = g
 				}
 				if g.GetString("host") == "" {
 					deleted = true
@@ -222,6 +227,11 @@ func registerSpyRoutes(se *core.ServeEvent) {
 			})
 			if err != nil {
 				return err
+			}
+			if finished != nil && !deleted {
+				res := jsonMap(finished, "result")
+				winner, _ := res["winner"].(string)
+				achievementsAfterSpy(e.App, spyReadSecret(finished), winner)
 			}
 			return e.JSON(http.StatusOK, map[string]any{"ok": true, "deleted": deleted})
 		}).Bind(auth)

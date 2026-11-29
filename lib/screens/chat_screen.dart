@@ -32,6 +32,8 @@ import 'people_sheet.dart';
 import 'profile_sheet.dart';
 import 'scheduled_screen.dart';
 import 'search_screen.dart';
+import 'draw_screen.dart';
+import 'quiz_screen.dart';
 import 'spy_screen.dart';
 import 'watch_screen.dart';
 
@@ -584,6 +586,10 @@ class _ChatScreenState extends State<ChatScreen> {
           await showMembers(context, chat);
         case 'watch':
           await Navigator.of(context).push(MaterialPageRoute(builder: (_) => WatchScreen(chatId: chat.id, title: Api.I.chatTitle(chat))));
+        case 'draw':
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DrawScreen(chatId: chat.id, title: Api.I.chatTitle(chat))));
+        case 'quiz':
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => QuizScreen(chatId: chat.id, title: Api.I.chatTitle(chat))));
         case 'spy':
           await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SpyScreen(chatId: chat.id, title: Api.I.chatTitle(chat))));
         case 'add':
@@ -707,6 +713,8 @@ class _ChatScreenState extends State<ChatScreen> {
               if (isGroup && !channel) const PopupMenuItem(value: 'group', child: Text('Фото и описание группы')),
               const PopupMenuItem(value: 'watch', child: Text('🎬 Смотреть вместе')),
               if (isGroup) const PopupMenuItem(value: 'spy', child: Text('🕵️ Шпион')),
+              if (isGroup) const PopupMenuItem(value: 'draw', child: Text('🎨 Рисуй и угадывай')),
+              if (isGroup) const PopupMenuItem(value: 'quiz', child: Text('🧠 Викторина')),
               if (isGroup) const PopupMenuItem(value: 'members', child: Text('Участники')),
               if (isGroup && !channel) const PopupMenuItem(value: 'add', child: Text('Добавить участников')),
               if (isGroup) PopupMenuItem(value: 'rename', child: Text(channel ? 'Переименовать канал' : 'Переименовать')),
