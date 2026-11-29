@@ -45,6 +45,7 @@ jobs:
       - name: Server — vet, tests, build
         working-directory: server
         run: |
+          go mod tidy
           go vet ./...
           go test ./...
           go build -o /tmp/winter-chat-server .
