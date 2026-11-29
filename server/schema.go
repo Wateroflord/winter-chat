@@ -270,6 +270,8 @@ func updateChatPreview(app core.App, msg *core.Record) {
 	switch {
 	case strings.Contains(text, "WC4GAME:"):
 		text = "♟ Приглашение в шахматы на четверых"
+	case strings.Contains(text, "WC4TOURN:"):
+		text = "🏟 Приглашение в турнир по шахматам на четверых"
 	case strings.Contains(text, "WC4POS:"):
 		text = "♟ Позиция · шахматы на четверых"
 	}

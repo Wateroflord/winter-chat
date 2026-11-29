@@ -2,8 +2,18 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../theme.dart';
+
+/// Открыть КБЖУ Трекер по ссылке «winterkbju://chess4?…». false — КБЖУ не установлен / не ответил.
+Future<bool> openInKbju(String query) async {
+  try {
+    return await launchUrl(Uri.parse('winterkbju://chess4?$query'), mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Шахматы на четверых из КБЖУ Трекера: карточка позиции (код «WC4POS:…»)
 /// и приглашения за стол («WC4GAME:…») прямо в сообщении.
@@ -155,7 +165,19 @@ class Chess4PosCard extends StatelessWidget {
           const SizedBox(height: 6),
           SizedBox(
             width: side,
-            child: OutlinedButton.icon(
+            child: FilledButton.icon(
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Открыть в КБЖУ'),
+              onPressed: () async {
+                if (await openInKbju('pos=${Uri.encodeComponent(code)}')) return;
+                await Clipboard.setData(ClipboardData(text: code));
+                if (context.mounted) toast(context, 'Не открылось — код скопирован. В КБЖУ: Шахматы на четверых → Доска для анализа → «Открыть»');
+              },
+            ),
+          ),
+          SizedBox(
+            width: side,
+            child: TextButton.icon(
               icon: const Icon(Icons.copy, size: 16),
               label: const Text('Скопировать код'),
               onPressed: () async {
@@ -170,18 +192,21 @@ class Chess4PosCard extends StatelessWidget {
   }
 }
 
-/// Приглашение за стол (сервер присылает его от имени хозяина).
+/// Приглашение за стол или в турнир (сервер присылает его от имени хозяина).
 class Chess4InviteCard extends StatelessWidget {
   const Chess4InviteCard({super.key, required this.text, required this.color});
   final String text;
   final Color color;
 
-  static final _re = RegExp(r'\s*WC4GAME:[A-Za-z0-9]+\s*');
+  static final _re = RegExp(r'\s*WC4(GAME|TOURN):([A-Za-z0-9]+)\s*');
   static bool matches(String text) => _re.hasMatch(text);
 
   @override
   Widget build(BuildContext context) {
+    final m = _re.firstMatch(text);
     final body = text.replaceAll(_re, '').trim();
+    final tourn = m?.group(1) == 'TOURN';
+    final id = m?.group(2) ?? '';
     return Container(
       margin: const EdgeInsets.only(top: 2),
       padding: const EdgeInsets.all(10),
@@ -199,7 +224,20 @@ class Chess4InviteCard extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 10),
-        Flexible(child: Text(body, style: TextStyle(color: W.text))),
+        Flexible(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(body, style: TextStyle(color: W.text)),
+            const SizedBox(height: 6),
+            FilledButton.icon(
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: Text(tourn ? 'Открыть турнир в КБЖУ' : 'Открыть стол в КБЖУ'),
+              onPressed: () async {
+                if (await openInKbju(tourn ? 'tourn=$id' : 'game=$id')) return;
+                if (context.mounted) toast(context, 'Не открылось — открой КБЖУ Трекер → Шахматы → Шахматы на четверых → По сети');
+              },
+            ),
+          ]),
+        ),
       ]),
     );
   }

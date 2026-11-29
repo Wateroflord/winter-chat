@@ -886,6 +886,7 @@ class Chess4Tab extends StatefulWidget {
 class _Chess4TabState extends State<Chess4Tab> with AutomaticKeepAliveClientMixin {
   List<Map<String, dynamic>>? top;
   List<Map<String, dynamic>> tables = [];
+  List<Map<String, dynamic>> tourns = [];
   String? error;
 
   @override
@@ -901,11 +902,16 @@ class _Chess4TabState extends State<Chess4Tab> with AutomaticKeepAliveClientMixi
     try {
       final t = await Api.I.pb.send('/api/wc/chess4/top');
       final l = await Api.I.pb.send('/api/wc/chess4/list');
+      Object? tr;
+      try {
+        tr = await Api.I.pb.send('/api/wc/chess4/tourns');
+      } catch (_) {}
       List<Map<String, dynamic>> items(Object? r) => [for (final i in ((r is Map ? r['items'] : null) as List? ?? const []).whereType<Map>()) Map<String, dynamic>.from(i)];
       if (!mounted) return;
       setState(() {
         top = items(t);
         tables = items(l).where((g) => g['status'] != 'done').toList();
+        tourns = items(tr).take(5).toList();
         error = null;
       });
     } catch (e) {
@@ -935,7 +941,7 @@ class _Chess4TabState extends State<Chess4Tab> with AutomaticKeepAliveClientMixi
       onRefresh: reload,
       child: ListView(padding: const EdgeInsets.all(16), children: [
         Text('Шахматы на четверых', style: W.h2),
-        Text('Партии по сети из КБЖУ Трекера: Шахматы → Шахматы на четверых → По сети. В рейтинг идут партии, где за столом хотя бы двое друзей.', style: W.small),
+        Text('Партии по сети из КБЖУ Трекера: Шахматы → Шахматы на четверых → По сети. В рейтинг идут партии, где за столом хотя бы двое друзей. Когда твой ход — придёт уведомление.', style: W.small),
         const SizedBox(height: 12),
         if (tables.isNotEmpty) ...[
           Text('Столы', style: W.body.copyWith(fontWeight: FontWeight.w700)),
@@ -946,6 +952,22 @@ class _Chess4TabState extends State<Chess4Tab> with AutomaticKeepAliveClientMixi
               title: Text(_tableText(g), style: W.body),
             ),
           const SizedBox(height: 8),
+        ],
+        for (final tr in tourns) ...[
+          Text(
+            '🏟 ${tr['name']} · ${switch ('${tr['status']}') { 'done' => 'окончен', 'playing' => 'раунд ${((tr['round'] as num?)?.toInt() ?? 0) + 1} из ${((tr['settings'] as Map?)?['rounds'] as num?)?.toInt() ?? 1}', _ => 'набор участников' }}',
+            style: W.body.copyWith(fontWeight: FontWeight.w700),
+          ),
+          for (final (i, r) in ((tr['table'] as List?) ?? const []).whereType<Map>().indexed)
+            Padding(
+              padding: const EdgeInsets.only(left: 8, top: 2),
+              child: Row(children: [
+                SizedBox(width: 28, child: Text(i < 3 && tr['status'] != 'open' ? ['🥇', '🥈', '🥉'][i] : '${i + 1}.', style: W.body)),
+                Expanded(child: Text('${r['name']}', style: W.body.copyWith(fontWeight: r['user'] == me ? FontWeight.w800 : FontWeight.w500))),
+                Text('${r['points']}', style: W.body.copyWith(fontWeight: FontWeight.w800)),
+              ]),
+            ),
+          const SizedBox(height: 10),
         ],
         Text('Рейтинг', style: W.body.copyWith(fontWeight: FontWeight.w700)),
         if (list.isEmpty)

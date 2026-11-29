@@ -14,6 +14,7 @@ import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'settings.dart';
 import 'theme.dart';
+import 'chess4_notify.dart';
 
 const buildNumber = String.fromEnvironment('BUILD', defaultValue: 'dev');
 
@@ -148,6 +149,7 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
     }
     Instant.init();
     NightRemind.start();
+    Chess4Notify.start();
     if (Api.I.loggedIn) Outbox.I.load();
     if (mounted) setState(() => _booting = false);
   }
