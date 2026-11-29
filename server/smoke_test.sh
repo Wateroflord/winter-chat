@@ -504,6 +504,15 @@ curl -s -X POST $B/api/wc/watch/stop -H "Authorization: $T3" -H "$J" -d "{\"chat
 curl -s -G $B/api/collections/watch_rooms/records --data-urlencode "filter=chat='$SG'" -H "Authorization: $T1" | jq -e '.items|length==0' >/dev/null || fail "смотреть вместе: комната не удалилась"
 ok "Смотреть вместе: синхронизация, пауза, защита"
 
+# «Зимний раннер»: лучший результат хранится, меньший его не портит, чужой список виден
+curl -s -X POST $B/api/wc/runner/score -H "Authorization: $T1" -H "$J" -d '{"score":1500,"flakes":20,"meters":800}' | jq -e '.best==1500' >/dev/null || fail "раннер: результат"
+curl -s -X POST $B/api/wc/runner/score -H "Authorization: $T1" -H "$J" -d '{"score":900,"flakes":5,"meters":300}' | jq -e '.best==1500' >/dev/null || fail "раннер: рекорд затёрся"
+curl -s -X POST $B/api/wc/runner/score -H "Authorization: $T2" -H "$J" -d '{"score":2100,"flakes":9,"meters":900}' | jq -e '.best==2100' >/dev/null || fail "раннер: второй игрок"
+curl -s "$B/api/collections/runner_scores/records?sort=-best" -H "Authorization: $T3" | jq -e '.items|length==2 and .[0].best==2100 and .[1].runs==2' >/dev/null || fail "раннер: таблица"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/collections/runner_scores/records -H "Authorization: $T3" -H "$J" -d "{\"user\":\"$U3\",\"best\":999999}")
+[ "$code" = "403" ] || [ "$code" = "400" ] || fail "раннер: рекорд записали в обход сервера ($code)"
+ok "Зимний раннер: рекорды друзей"
+
 # Код приглашения длинный, перебор упирается в лимит
 echo "$INVITE" | grep -Eq '^[A-Z]+-[A-Z0-9]{4}-[A-Z0-9]{4}$' || fail "короткий код приглашения: $INVITE"
 limited=0

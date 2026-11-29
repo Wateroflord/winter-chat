@@ -154,6 +154,9 @@ func main() {
 		if err := ensureWatchSchema(se.App); err != nil {
 			return fmt.Errorf("подготовка «Смотреть вместе»: %w", err)
 		}
+		if err := ensureRunnerSchema(se.App); err != nil {
+			return fmt.Errorf("подготовка рекордов «Зимнего раннера»: %w", err)
+		}
 		if err := ensureSuperuser(se.App); err != nil {
 			return fmt.Errorf("создание администратора: %w", err)
 		}

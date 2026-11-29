@@ -54,6 +54,7 @@ func registerRoutes(app core.App) {
 				"extras":    1, // каналы, опросы, пересылка, стикеры, звуки, отложенные
 				"spy":       spyInfo(),
 				"watch":     1, // смотреть вместе
+				"runner":    1, // рекорды «Зимнего раннера»
 				"gifs":      cfg.GiphyKey != "",
 			})
 		})
@@ -66,6 +67,7 @@ func registerRoutes(app core.App) {
 		registerChess4Routes(se)
 		registerSpyRoutes(se)
 		registerWatchRoutes(se)
+		registerRunnerRoutes(se)
 
 		r.POST("/api/wc/call-token", func(e *core.RequestEvent) error {
 			var body struct {
