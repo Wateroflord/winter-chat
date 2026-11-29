@@ -48,4 +48,17 @@ jobs:
           go mod tidy
           go vet ./...
           go test ./...
-          go build -o /tmp/winter-chat-server .
+          mkdir -p out/linux
+          CGO_ENABLED=0 go build -o out/linux/winter-chat-server .
+      - name: LiveKit for smoke test
+        run: |
+          lin=$(gh release view -R livekit/livekit --json assets -q '.assets[].name' | grep -E 'linux_amd64\.tar\.gz$' | head -1)
+          mkdir -p lk && gh release download -R livekit/livekit -p "$lin" -D lk && tar -xzf "lk/$lin" -C lk
+          cp "$(find lk -type f -name 'livekit-server' | head -1)" server/out/linux/livekit-server
+          chmod +x server/out/linux/*
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Smoke test (как при выпуске)
+        run: |
+          command -v jq >/dev/null || sudo apt-get install -y -q jq
+          bash server/smoke_test.sh "$PWD/server/out/linux"
