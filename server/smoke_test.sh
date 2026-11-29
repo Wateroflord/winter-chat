@@ -445,6 +445,50 @@ cors=$(curl -s -i $B/api/wc/info -H "Origin: https://evil.example" | grep -i "ac
 [ -z "$cors" ] || fail "сервер разрешает чтение чужим сайтам: $cors"
 ok "панель защищена от чужих сайтов и туннелей"
 
+# «Шпион»: роли тайные, у каждого своя карточка; шпион угадывает или его вычисляют
+SG=$(curl -s -X POST $B/api/collections/chats/records -H "Authorization: $T1" -H "$J" -d "{\"name\":\"Шпион-тест\",\"is_group\":true,\"members\":[\"$U2\",\"$U3\"]}" | jq -r .id)
+SPY=$(curl -s -X POST $B/api/wc/spy/create -H "Authorization: $T1" -H "$J" -d "{\"chat\":\"$SG\",\"minutes\":5}" | jq -r .id)
+[ -n "$SPY" ] && [ "$SPY" != "null" ] || fail "шпион: игра не создалась"
+again=$(curl -s -X POST $B/api/wc/spy/create -H "Authorization: $T2" -H "$J" -d "{\"chat\":\"$SG\"}" | jq -r .id)
+[ "$again" = "$SPY" ] || fail "шпион: вторая игра в той же группе"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/spy/start -H "Authorization: $T1" -H "$J" -d "{\"game\":\"$SPY\"}")
+[ "$code" = "400" ] || fail "шпион: начали в одиночку ($code)"
+for T in "$T2" "$T3"; do curl -s -o /dev/null -X POST $B/api/wc/spy/join -H "Authorization: $T" -H "$J" -d "{\"game\":\"$SPY\"}"; done
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/spy/start -H "Authorization: $T2" -H "$J" -d "{\"game\":\"$SPY\"}")
+[ "$code" = "403" ] || fail "шпион: начал не хозяин ($code)"
+TOK=("$T1" "$T2" "$T3"); UIDS=("$U1" "$U2" "$U3")
+spy_round() {
+  curl -s -X POST $B/api/wc/spy/start -H "Authorization: $T1" -H "$J" -d "{\"game\":\"$SPY\"}" | jq -e .ok >/dev/null || fail "шпион: старт раунда"
+  curl -s $B/api/collections/spy_games/records/$SPY -H "Authorization: $T2" | jq -e '.secret==null and .status=="playing"' >/dev/null || fail "шпион: тайна видна всем"
+  SPYI=-1; LOCS=""
+  for i in 0 1 2; do
+    c=$(curl -s "$B/api/wc/spy/card?game=$SPY" -H "Authorization: ${TOK[$i]}")
+    if echo "$c" | jq -e '.spy==true and .location==null' >/dev/null; then
+      [ "$SPYI" = "-1" ] || fail "шпион: два шпиона"
+      SPYI=$i
+    else
+      LOCS="$LOCS$(echo "$c" | jq -r .location)|"
+      echo "$c" | jq -e '.role|length>0' >/dev/null || fail "шпион: нет роли"
+    fi
+  done
+  [ "$SPYI" != "-1" ] || fail "шпион: нет шпиона"
+  LOC=$(echo "$LOCS" | cut -d'|' -f1)
+  [ "$(echo "$LOCS" | tr '|' '\n' | grep -c .)" = "2" ] && [ "$(echo "$LOCS" | tr '|' '\n' | grep . | sort -u | wc -l)" = "1" ] || fail "шпион: у мирных разные локации ($LOCS)"
+}
+spy_round
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/spy/guess -H "Authorization: ${TOK[$(( (SPYI+1)%3 ))]}" -H "$J" -d "{\"game\":\"$SPY\",\"location\":\"$LOC\"}")
+[ "$code" = "403" ] || fail "шпион: угадывать дали мирному ($code)"
+curl -s -X POST $B/api/wc/spy/guess -H "Authorization: ${TOK[$SPYI]}" -H "$J" -d "{\"game\":\"$SPY\",\"location\":\"$LOC\"}" | jq -e .ok >/dev/null || fail "шпион: угадать локацию"
+curl -s $B/api/collections/spy_games/records/$SPY -H "Authorization: $T1" | jq -e ".status==\"done\" and .result.winner==\"spy\" and .result.why==\"guessed\" and .scores[\"${UIDS[$SPYI]}\"]==2" >/dev/null || fail "шпион: победа шпиона"
+spy_round
+for i in 0 1 2; do
+  if [ "$i" = "$SPYI" ]; then target=${UIDS[$(( (i+1)%3 ))]}; else target=${UIDS[$SPYI]}; fi
+  curl -s -o /dev/null -X POST $B/api/wc/spy/vote -H "Authorization: ${TOK[$i]}" -H "$J" -d "{\"game\":\"$SPY\",\"target\":\"$target\"}"
+done
+curl -s $B/api/collections/spy_games/records/$SPY -H "Authorization: $T3" | jq -e ".status==\"done\" and .result.winner==\"civ\" and .result.why==\"caught\" and .result.spy==\"${UIDS[$SPYI]}\"" >/dev/null || fail "шпион: голосование"
+curl -s -X POST $B/api/wc/spy/close -H "Authorization: $T1" -H "$J" -d "{\"game\":\"$SPY\"}" | jq -e '.deleted==true' >/dev/null || fail "шпион: закрыть игру"
+ok "Шпион: тайные роли, угадывание, голосование"
+
 # Код приглашения длинный, перебор упирается в лимит
 echo "$INVITE" | grep -Eq '^[A-Z]+-[A-Z0-9]{4}-[A-Z0-9]{4}$' || fail "короткий код приглашения: $INVITE"
 limited=0

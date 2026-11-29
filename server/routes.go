@@ -52,6 +52,7 @@ func registerRoutes(app core.App) {
 				"boards":    1, // общие доски задач для «Фокуса»
 				"friends":   1, // игровые вечера, Winter Cloud, Dota-статистика
 				"extras":    1, // каналы, опросы, пересылка, стикеры, звуки, отложенные
+				"spy":       spyInfo(),
 				"gifs":      cfg.GiphyKey != "",
 			})
 		})
@@ -62,6 +63,7 @@ func registerRoutes(app core.App) {
 		registerCloudRoutes(se)
 		registerExtrasRoutes(se)
 		registerChess4Routes(se)
+		registerSpyRoutes(se)
 
 		r.POST("/api/wc/call-token", func(e *core.RequestEvent) error {
 			var body struct {

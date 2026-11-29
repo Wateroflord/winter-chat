@@ -33,3 +33,18 @@ jobs:
           [ "$ok" = 1 ]
       - name: Unit tests
         run: flutter test test
+
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Server — vet, tests, build
+        working-directory: server
+        run: |
+          go vet ./...
+          go test ./...
+          go build -o /tmp/winter-chat-server .
