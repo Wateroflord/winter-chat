@@ -9,7 +9,7 @@ rm -rf winter-chat-data
 PID=$!
 trap 'kill $PID 2>/dev/null' EXIT
 B=http://127.0.0.1:8090
-fail() { echo "::error title=smoke::$1"; echo "--- server.log"; tail -50 server.log; echo "--- livekit.log"; tail -30 winter-chat-data/livekit.log 2>/dev/null; exit 1; }
+fail() { echo "::error title=smoke::$1"; echo "ПРОВАЛ: $1"; echo "--- server.log"; tail -50 server.log; echo "--- livekit.log"; tail -30 winter-chat-data/livekit.log 2>/dev/null; exit 1; }
 ok() { echo "OK: $1"; }
 
 for i in $(seq 1 60); do curl -sf $B/api/wc/info >/dev/null && break; sleep 1; done
@@ -305,7 +305,8 @@ C4ID=$(echo "$C4" | jq -r .game.id)
 [ "$(echo "$C4" | jq -r .game.status)" = "open" ] || fail "стол на четверых: $C4"
 [ "$(echo "$C4" | jq -r '.game.seats[2].bot')" = "1" ] || fail "бот за столом: $C4"
 sleep 1
-curl -s "$B/api/collections/messages/records?filter=chat='$CHAT'&sort=-created&perPage=1" -H "Authorization: $T2" | jq -e '.items[0].text|contains("WC4GAME:")' >/dev/null || fail "приглашение на четверых не пришло в личку"
+R=$(curl -s -G "$B/api/collections/messages/records" --data-urlencode "filter=chat='$CHAT' && text~'WC4GAME'" -H "Authorization: $T2")
+[ "$(echo "$R" | jq '.items|length')" = "1" ] || fail "приглашение на четверых не пришло в личку: $R"
 n=$(curl -s $B/api/wc/chess4/list -H "Authorization: $T3" | jq '.items|length')
 [ "$n" = "0" ] || fail "приглашение на четверых видно постороннему ($n)"
 n=$(curl -s $B/api/wc/chess4/list -H "Authorization: $T2" | jq '.items|length')
