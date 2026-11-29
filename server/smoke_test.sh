@@ -117,6 +117,8 @@ for d in "$(date -d "$TODAY -1 day" +%F)" "$(date -d "$TODAY +5 day" +%F)" "2026
 done
 upd=$(curl -s -X PATCH $B/api/collections/arc_scores/records/$SID -H "Authorization: $T1" -H 'Content-Type: application/json' -d '{"workout":20,"total":100}')
 [ "$(echo "$upd" | jq -r .total)" = "75" ] || fail "сумма после изменения: $upd"
+upd=$(curl -s -X PATCH $B/api/collections/arc_scores/records/$SID -H "Authorization: $T1" -H 'Content-Type: application/json' -d '{"mind":50}')
+[ "$(echo "$upd" | jq -r .mind)" = "5" ] && [ "$(echo "$upd" | jq -r .total)" = "80" ] || fail "бонус «задача дня»: $upd"
 n=$(curl -s "$B/api/collections/arc_scores/records?filter=day='$TODAY'&expand=user" -H "Authorization: $T2" | jq '.items|length')
 [ "$n" = "1" ] || fail "друзья не видят рейтинг ($n)"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$B/api/collections/arc_scores/records")
@@ -349,6 +351,49 @@ TOP=$(curl -s $B/api/wc/chess4/top -H "Authorization: $T3" | tee /dev/stderr)
 code=$(mv4 "$T1" 1 1 | jq -r '.status // 200')
 [ "$code" = "400" ] || fail "законченную партию на четверых можно продолжить ($code)"
 ok "шахматы на четверых: стол, приглашение в личку, места, боты, часы, очередь, рейтинг"
+
+# Чат за столом, зрители, реванш
+R=$(curl -s -X POST $B/api/wc/chess4/say -H "Authorization: $T3" -H "$J" -d "{\"id\":\"$C4ID\",\"text\":\"😂\"}")
+[ "$(echo "$R" | jq -r '.status // 200')" = "404" ] || fail "посторонний пишет в чат законченной чужой партии: $R"
+R=$(curl -s -X POST $B/api/wc/chess4/say -H "Authorization: $T2" -H "$J" -d "{\"id\":\"$C4ID\",\"text\":\"гг 🤝\"}")
+[ "$(echo "$R" | jq -r '.game.chat[-1].text')" = "гг 🤝" ] || fail "чат за столом: $R"
+RM=$(curl -s -X POST $B/api/wc/chess4/rematch -H "Authorization: $T2" -H "$J" -d "{\"id\":\"$C4ID\",\"start\":\"$START\"}")
+RMID=$(echo "$RM" | jq -r .game.id)
+[ "$(echo "$RM" | jq -r '.game.seats[1].u')" = "$U2" ] && [ "$(echo "$RM" | jq -r '.game.seats[0].u')" = "" ] || fail "реванш: $RM"
+RM2=$(curl -s -X POST $B/api/wc/chess4/rematch -H "Authorization: $T1" -H "$J" -d "{\"id\":\"$C4ID\",\"start\":\"$START\"}")
+[ "$(echo "$RM2" | jq -r .game.id)" = "$RMID" ] || fail "второй реванш создал ещё один стол: $RM2"
+R=$(curl -s -X POST $B/api/wc/chess4/join -H "Authorization: $T1" -H "$J" -d "{\"id\":\"$RMID\",\"seat\":0}")
+[ "$(echo "$R" | jq -r .game.status)" = "playing" ] || fail "реванш не начался, когда все сели: $R"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$B/api/wc/chess4/game/$RMID" -H "Authorization: $T3")
+[ "$code" = "200" ] || fail "зритель не видит идущую партию ($code)"
+R=$(curl -s "$B/api/wc/chess4/game/$RMID" -H "Authorization: $T1")
+echo "$R" | jq -e --arg u "$U1" '.game.watching|index($u)' >/dev/null || fail "не видно, кто смотрит партию: $R"
+ok "шахматы на четверых: чат за столом, реванш, зрители"
+
+# Турнир друзей
+T4=$(curl -s -X POST $B/api/wc/chess4/tourn/create -H "Authorization: $T1" -H "$J" \
+  -d "{\"name\":\"Кубок\",\"mode\":1,\"variant\":0,\"rounds\":2,\"bot\":0,\"starts\":[\"$START\",\"$START\"],\"invite\":[\"$U2\"],\"chat\":\"$CHAT\"}" | tee /dev/stderr)
+TID4=$(echo "$T4" | jq -r .tourn.id)
+[ "$(echo "$T4" | jq -r .tourn.status)" = "open" ] || fail "турнир: $T4"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/chess4/tourn/join -H "Authorization: $T3" -H "$J" -d "{\"id\":\"$TID4\"}")
+[ "$code" = "403" ] || fail "в турнир вошёл незваный ($code)"
+curl -s -X POST $B/api/wc/chess4/tourn/join -H "Authorization: $T2" -H "$J" -d "{\"id\":\"$TID4\"}" | jq -e '.tourn.table|length==2' >/dev/null || fail "вступить в турнир"
+R=$(curl -s -X POST $B/api/wc/chess4/tourn/start -H "Authorization: $T1" -H "$J" -d "{\"id\":\"$TID4\"}")
+G1=$(echo "$R" | jq -r .tourn.current)
+[ "$G1" != "" ] && [ "$G1" != "null" ] || fail "первый раунд не создан: $R"
+GG=$(curl -s "$B/api/wc/chess4/game/$G1" -H "Authorization: $T2")
+[ "$(echo "$GG" | jq -r .game.status)" = "playing" ] && [ "$(echo "$GG" | jq -r .game.tournament)" = "$TID4" ] || fail "партия турнира: $GG"
+# Партия раунда: красные (Стас) сдаются за всю команду — победа синих+зелёных.
+SEAT1=$(echo "$GG" | jq -r --arg u "$U1" '[.game.seats[].u]|index($u)')
+SQ=$(echo "$GG" | jq -r .game.seq)
+R=$(curl -s -X POST $B/api/wc/chess4/move -H "Authorization: $T1" -H "$J" -d "{\"id\":\"$G1\",\"seq\":$SQ,\"move\":-$((SEAT1+1)),\"next\":0,\"over\":true,\"result\":\"сдались\",\"winners\":[$(( (SEAT1+1)%4 )),$(( (SEAT1+3)%4 ))]}")
+[ "$(echo "$R" | jq -r .game.status)" = "done" ] || fail "конец партии турнира: $R"
+TL=$(curl -s $B/api/wc/chess4/tourns -H "Authorization: $T3" | tee /dev/stderr)
+[ "$(echo "$TL" | jq -r '.items[0].round')" = "1" ] && [ "$(echo "$TL" | jq -r '.items[0].current')" != "$G1" ] || fail "второй раунд не начался: $TL"
+sleep 1
+R=$(curl -s -G "$B/api/collections/messages/records" --data-urlencode "filter=chat='$CHAT' && text~'Кубок'" -H "Authorization: $T2")
+[ "$(echo "$R" | jq '.items|length')" -ge 2 ] || fail "итоги турнира не пришли в чат: $R"
+ok "турнир друзей: приглашение, раунды, таблица, итоги в чате"
 
 # Общие доски задач («Фокус» в КБЖУ Трекере)
 curl -s $B/api/wc/info | jq -e '.boards==1' >/dev/null || fail "сервер не сообщает о досках"

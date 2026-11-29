@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -43,6 +44,7 @@ type state4 struct {
 	Inc     int64   `json:"inc"`
 	TurnAt  int64   `json:"turnAt"`
 	Clock   string  `json:"clock"`
+	Base    int64   `json:"base,omitempty"` // время на партию, мс
 	Out     []int   `json:"out"`
 	Points  []int   `json:"points"`
 }
@@ -73,8 +75,14 @@ func ensureChess4Schema(app core.App) error {
 		col.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
 		col.AddIndex("idx_games4_status", false, "status", "")
 	}
+	// Чат за столом, реванш, турнир.
+	addField(col, &core.JSONField{Name: "chat", MaxSize: 32 << 10})
+	addField(col, &core.TextField{Name: "rematch", Max: 30})
+	addField(col, &core.TextField{Name: "tournament", Max: 30})
+	addField(col, &core.NumberField{Name: "round", OnlyInt: true})
 	// Всё меняется только через /api/wc/chess4/… — там же проверки.
-	see := "players.id ?= @request.auth.id || (status = 'open' && @request.auth.id != '' && (invited:length = 0 || invited.id ?= @request.auth.id))"
+	// Идущие партии видят все (можно смотреть, как играют друзья).
+	see := "players.id ?= @request.auth.id || (@request.auth.id != '' && (status = 'playing' || (status = 'open' && (invited:length = 0 || invited.id ?= @request.auth.id))))"
 	col.ListRule = types.Pointer(see)
 	col.ViewRule = types.Pointer(see)
 	col.CreateRule = nil
@@ -100,7 +108,92 @@ func ensureChess4Schema(app core.App) error {
 	rt.CreateRule = nil
 	rt.UpdateRule = nil
 	rt.DeleteRule = nil
-	return app.Save(rt)
+	if err := app.Save(rt); err != nil {
+		return err
+	}
+
+	// Турниры друзей: несколько партий подряд одним составом, общая таблица.
+	tr, err := app.FindCollectionByNameOrId("tourn4")
+	if err != nil {
+		tr = core.NewBaseCollection("tourn4")
+		tr.Fields.Add(&core.TextField{Name: "name", Max: 60})
+		tr.Fields.Add(&core.RelationField{Name: "host", CollectionId: users.Id, MaxSelect: 1, Required: true, CascadeDelete: true})
+		tr.Fields.Add(&core.RelationField{Name: "players", CollectionId: users.Id, MaxSelect: 4})
+		tr.Fields.Add(&core.RelationField{Name: "invited", CollectionId: users.Id, MaxSelect: 50})
+		tr.Fields.Add(&core.SelectField{Name: "status", Values: []string{"open", "playing", "done"}, MaxSelect: 1, Required: true})
+		tr.Fields.Add(&core.JSONField{Name: "settings", MaxSize: 64 << 10})
+		tr.Fields.Add(&core.JSONField{Name: "games", MaxSize: 4 << 10})
+		tr.Fields.Add(&core.JSONField{Name: "table", MaxSize: 4 << 10})
+		tr.Fields.Add(&core.NumberField{Name: "round", OnlyInt: true})
+		tr.Fields.Add(&core.TextField{Name: "chat", Max: 30})
+		tr.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+		tr.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
+	}
+	tr.ListRule = types.Pointer(rulesAuthed)
+	tr.ViewRule = types.Pointer(rulesAuthed)
+	tr.CreateRule = nil
+	tr.UpdateRule = nil
+	tr.DeleteRule = nil
+	return app.Save(tr)
+}
+
+// ---------- кто сейчас смотрит партию (чтобы не слать «твой ход» тому, кто и так за доской) ----------
+
+var watch4 = struct {
+	sync.Mutex
+	m map[string]map[string]time.Time
+}{m: map[string]map[string]time.Time{}}
+
+func seen4(game, user string) {
+	watch4.Lock()
+	defer watch4.Unlock()
+	w := watch4.m[game]
+	if w == nil {
+		w = map[string]time.Time{}
+		watch4.m[game] = w
+	}
+	w[user] = time.Now()
+	if len(watch4.m) > 500 {
+		for k, v := range watch4.m {
+			fresh := false
+			for _, t := range v {
+				if time.Since(t) < time.Minute {
+					fresh = true
+				}
+			}
+			if !fresh {
+				delete(watch4.m, k)
+			}
+		}
+	}
+}
+
+func watching4(game string) []string {
+	watch4.Lock()
+	defer watch4.Unlock()
+	out := []string{}
+	for u, t := range watch4.m[game] {
+		if time.Since(t) < 8*time.Second {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+type chat4 struct {
+	U    string `json:"u"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+	At   int64  `json:"at"`
+}
+
+func readChat4(r *core.Record) []chat4 {
+	var c []chat4
+	_ = json.Unmarshal([]byte(r.GetString("chat")), &c)
+	if c == nil {
+		c = []chat4{}
+	}
+	return c
 }
 
 func nowMs() int64 { return time.Now().UnixMilli() }
@@ -144,22 +237,30 @@ func game4JSON(r *core.Record) map[string]any {
 		winners = []int{}
 	}
 	return map[string]any{
-		"id":      r.Id,
-		"host":    r.GetString("host"),
-		"status":  r.GetString("status"),
-		"seats":   readSeats(r),
-		"state":   readState4(r),
-		"seq":     r.GetInt("seq"),
-		"result":  r.GetString("result"),
-		"winners": winners,
-		"updated": r.GetDateTime("updated").String(),
-		"invited": r.GetStringSlice("invited"),
+		"id":         r.Id,
+		"host":       r.GetString("host"),
+		"status":     r.GetString("status"),
+		"seats":      readSeats(r),
+		"state":      readState4(r),
+		"seq":        r.GetInt("seq"),
+		"result":     r.GetString("result"),
+		"winners":    winners,
+		"updated":    r.GetDateTime("updated").String(),
+		"invited":    r.GetStringSlice("invited"),
+		"chat":       readChat4(r),
+		"rematch":    r.GetString("rematch"),
+		"tournament": r.GetString("tournament"),
+		"round":      r.GetInt("round"),
+		"watching":   watching4(r.Id),
 	}
 }
 
 func canSee4(r *core.Record, me string) bool {
 	if contains(r.GetStringSlice("players"), me) {
 		return true
+	}
+	if r.GetString("status") == "playing" || r.GetString("tournament") != "" {
+		return true // зрители
 	}
 	inv := r.GetStringSlice("invited")
 	return r.GetString("status") == "open" && (len(inv) == 0 || contains(inv, me))
@@ -364,7 +465,7 @@ func registerChess4Routes(se *core.ServeEvent) {
 	r.GET("/api/wc/chess4/list", func(e *core.RequestEvent) error {
 		me := e.Auth.Id
 		items := []map[string]any{}
-		recs, err := e.App.FindRecordsByFilter("games4", "status = 'open' || players.id ?= {:me}", "-updated", 80, 0, dbx.Params{"me": me})
+		recs, err := e.App.FindRecordsByFilter("games4", "status = 'open' || status = 'playing' || players.id ?= {:me}", "-updated", 100, 0, dbx.Params{"me": me})
 		if err != nil {
 			return e.InternalServerError("", err)
 		}
@@ -389,7 +490,135 @@ func registerChess4Routes(se *core.ServeEvent) {
 		if err != nil || !canSee4(g, e.Auth.Id) {
 			return e.NotFoundError("Партия не найдена", nil)
 		}
+		if e.Request.URL.Query().Get("peek") == "" {
+			seen4(g.Id, e.Auth.Id)
+		}
 		return reply(e, g)
+	}).Bind(auth)
+
+	// Сообщение или эмодзи за столом (игроки и зрители).
+	r.POST("/api/wc/chess4/say", func(e *core.RequestEvent) error {
+		var body struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		}
+		if err := e.BindBody(&body); err != nil {
+			return e.BadRequestError("Не понял запрос", err)
+		}
+		text := strings.TrimSpace(body.Text)
+		if text == "" {
+			return e.BadRequestError("Пустое сообщение", nil)
+		}
+		if len([]rune(text)) > 200 {
+			text = string([]rune(text)[:200])
+		}
+		var out *core.Record
+		err := e.App.RunInTransaction(func(tx core.App) error {
+			g, err := tx.FindRecordById("games4", body.ID)
+			if err != nil || !canSee4(g, e.Auth.Id) {
+				return apis.NewNotFoundError("Партия не найдена", nil)
+			}
+			c := append(readChat4(g), chat4{U: e.Auth.Id, Name: userName(tx, e.Auth.Id), Text: text, At: nowMs()})
+			if len(c) > 60 {
+				c = c[len(c)-60:]
+			}
+			g.Set("chat", c)
+			out = g
+			return tx.Save(g)
+		})
+		if err != nil {
+			return err
+		}
+		seen4(out.Id, e.Auth.Id)
+		return reply(e, out)
+	}).Bind(auth)
+
+	// Реванш: новый стол тем же составом. Остальных зовём в личку, они садятся на свои места.
+	r.POST("/api/wc/chess4/rematch", func(e *core.RequestEvent) error {
+		var body struct {
+			ID    string `json:"id"`
+			Start string `json:"start"`
+		}
+		if err := e.BindBody(&body); err != nil || !strings.HasPrefix(body.Start, "WC4POS:") {
+			return e.BadRequestError("Не понял запрос", err)
+		}
+		me := e.Auth.Id
+		var out *core.Record
+		var invite []string
+		err := e.App.RunInTransaction(func(tx core.App) error {
+			old, err := tx.FindRecordById("games4", body.ID)
+			if err != nil || !contains(old.GetStringSlice("players"), me) {
+				return apis.NewNotFoundError("Партия не найдена", nil)
+			}
+			if old.GetString("status") != "done" {
+				return apis.NewBadRequestError("Партия ещё идёт", nil)
+			}
+			if id := old.GetString("rematch"); id != "" {
+				if g, err := tx.FindRecordById("games4", id); err == nil {
+					out = g
+					return nil
+				}
+			}
+			seats := readSeats(old)
+			st := readState4(old)
+			for i, s := range seats {
+				if s.U != "" && s.U != me {
+					invite = append(invite, s.U)
+					seats[i] = seat4{Bot: -1}
+				}
+			}
+			ns := state4{Start: body.Start, Mode: st.Mode, Variant: st.Variant, Moves: []int{}, Out: []int{}, Points: []int{0, 0, 0, 0}, Clock: st.Clock, Inc: st.Inc, Base: st.Base}
+			if len(st.Clocks) == 4 {
+				ms := st.Base
+				if ms <= 0 && st.Clock != "" {
+					// исходное время: в часах ничего не храним, кроме прибавки — берём из названия «N мин»
+					var n int
+					fmt.Sscanf(st.Clock, "%d", &n)
+					ms = int64(n) * 60000
+				}
+				if ms <= 0 {
+					ms = 5 * 60000
+				}
+				ns.Clocks = []int64{ms, ms, ms, ms}
+			}
+			col, err := tx.FindCollectionByNameOrId("games4")
+			if err != nil {
+				return err
+			}
+			g := core.NewRecord(col)
+			g.Set("host", me)
+			g.Set("players", []string{me})
+			g.Set("invited", invite)
+			g.Set("seats", seats)
+			g.Set("state", ns)
+			g.Set("status", "open")
+			g.Set("seq", 0)
+			free := 0
+			for _, s := range seats {
+				if s.free() {
+					free++
+				}
+			}
+			if free == 0 {
+				start4(g, seats)
+			}
+			if err := tx.Save(g); err != nil {
+				return err
+			}
+			old.Set("rematch", g.Id)
+			if err := tx.Save(old); err != nil {
+				return err
+			}
+			out = g
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for _, u := range invite {
+			_ = sendDM(e.App, me, u, fmt.Sprintf("♟ Реванш в шахматах на четверых! Садись за стол: КБЖУ Трекер → Шахматы → Шахматы на четверых → По сети.\nWC4GAME:%s", out.Id))
+		}
+		return reply(e, out)
 	}).Bind(auth)
 
 	r.POST("/api/wc/chess4/create", func(e *core.RequestEvent) error {
@@ -427,6 +656,7 @@ func registerChess4Routes(se *core.ServeEvent) {
 			ms := int64(body.Minutes) * 60000
 			st.Clocks = []int64{ms, ms, ms, ms}
 			st.Inc = int64(body.Inc) * 1000
+			st.Base = ms
 		}
 		var invite []string
 		for _, u := range body.Invite {
@@ -708,8 +938,13 @@ func registerChess4Routes(se *core.ServeEvent) {
 		if err != nil {
 			return err
 		}
+		if out.GetString("status") == "done" && out.GetString("tournament") != "" {
+			tournGameDone(e.App, out)
+		}
 		return reply(e, out)
 	}).Bind(auth)
+
+	registerTourn4Routes(se)
 
 	// Рейтинг друзей.
 	r.GET("/api/wc/chess4/top", func(e *core.RequestEvent) error {
@@ -748,7 +983,9 @@ func cleanupChess4(app core.App) {
 			r.Set("status", "done")
 			r.Set("result", "Партия брошена")
 			r.Set("rated", true)
-			_ = app.Save(r)
+			if app.Save(r) == nil && r.GetString("tournament") != "" {
+				tournGameDone(app, r)
+			}
 		}
 	}
 }

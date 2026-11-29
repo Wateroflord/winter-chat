@@ -12,10 +12,12 @@ import (
 // Каждый день у каждого — одна запись arc_scores с очками по частям.
 const ArcDays = 365
 
-// Части очков и максимум за день (вместе — 100).
-var arcParts = []string{"food", "water", "sleep", "steps", "workout"}
+// Части очков и максимум за день (вместе — 100) + бонус 5 за «задачу дня» в шахматах на четверых.
+var arcParts = []string{"food", "water", "sleep", "steps", "workout", "mind"}
 
-var arcMax = map[string]float64{"food": 30, "water": 10, "sleep": 20, "steps": 20, "workout": 20}
+var arcMax = map[string]float64{"food": 30, "water": 10, "sleep": 20, "steps": 20, "workout": 20, "mind": 5}
+
+const arcTotalMax = 105.0
 
 const dayLayout = "2006-01-02"
 
@@ -43,10 +45,17 @@ func ensureArcSchema(app core.App) error {
 		for _, n := range arcParts {
 			col.Fields.Add(&core.NumberField{Name: n, Min: types.Pointer(0.0), Max: types.Pointer(arcMax[n])})
 		}
-		col.Fields.Add(&core.NumberField{Name: "total", Min: types.Pointer(0.0), Max: types.Pointer(100.0)})
+		col.Fields.Add(&core.NumberField{Name: "total", Min: types.Pointer(0.0), Max: types.Pointer(arcTotalMax)})
 		col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
 		col.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
 		col.AddIndex("idx_arc_user_day", true, "user, day", "")
+	}
+	// Новые части очков (бонус «задача дня») и новый максимум суммы — и в старой базе.
+	for _, n := range arcParts {
+		addField(col, &core.NumberField{Name: n, Min: types.Pointer(0.0), Max: types.Pointer(arcMax[n])})
+	}
+	if f, ok := col.Fields.GetByName("total").(*core.NumberField); ok {
+		f.Max = types.Pointer(arcTotalMax)
 	}
 	// Рейтинг видят все участники сервера, менять можно только свои очки.
 	col.ListRule = types.Pointer(rulesAuthed)
