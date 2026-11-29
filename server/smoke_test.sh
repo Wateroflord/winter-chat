@@ -489,6 +489,21 @@ curl -s $B/api/collections/spy_games/records/$SPY -H "Authorization: $T3" | jq -
 curl -s -X POST $B/api/wc/spy/close -H "Authorization: $T1" -H "$J" -d "{\"game\":\"$SPY\"}" | jq -e '.deleted==true' >/dev/null || fail "шпион: закрыть игру"
 ok "Шпион: тайные роли, угадывание, голосование"
 
+# «Смотреть вместе»: комната на чат, пауза считает позицию, чужие файлы нельзя
+now=$(curl -s $B/api/wc/time | jq -r .now); [ "$now" -gt 0 ] 2>/dev/null || fail "часы сервера"
+curl -s -X POST $B/api/wc/watch/set -H "Authorization: $T1" -H "$J" -d "{\"chat\":\"$SG\",\"kind\":\"link\",\"src\":{\"url\":\"https://example.com/a.mp4\"},\"title\":\"Тест\"}" | jq -e .ok >/dev/null || fail "смотреть вместе: включить"
+curl -s -G $B/api/collections/watch_rooms/records --data-urlencode "filter=chat='$SG'" -H "Authorization: $T2" | jq -e '.items[0].playing==true and .items[0].src.url=="https://example.com/a.mp4" and .items[0].title=="Тест"' >/dev/null || fail "смотреть вместе: комната"
+sleep 1
+curl -s -X POST $B/api/wc/watch/set -H "Authorization: $T2" -H "$J" -d "{\"chat\":\"$SG\",\"playing\":false}" | jq -e .ok >/dev/null || fail "смотреть вместе: пауза"
+curl -s -G $B/api/collections/watch_rooms/records --data-urlencode "filter=chat='$SG'" -H "Authorization: $T3" | jq -e '.items[0].playing==false and .items[0].pos>=0.9' >/dev/null || fail "смотреть вместе: позиция при паузе"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/watch/set -H "Authorization: $T1" -H "$J" -d "{\"chat\":\"$SG\",\"kind\":\"file\",\"src\":{\"c\":\"messages\",\"r\":\"$MID\",\"f\":\"x.mp4\"}}")
+[ "$code" = "400" ] || [ "$code" = "403" ] || fail "смотреть вместе: файл из чужого чата ($code)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/watch/set -H "Authorization: $T1" -H "$J" -d "{\"chat\":\"$SG\",\"kind\":\"link\",\"src\":{\"url\":\"file:///etc/passwd\"}}")
+[ "$code" = "400" ] || fail "смотреть вместе: не-http ссылка ($code)"
+curl -s -X POST $B/api/wc/watch/stop -H "Authorization: $T3" -H "$J" -d "{\"chat\":\"$SG\"}" | jq -e .ok >/dev/null || fail "смотреть вместе: выключить"
+curl -s -G $B/api/collections/watch_rooms/records --data-urlencode "filter=chat='$SG'" -H "Authorization: $T1" | jq -e '.items|length==0' >/dev/null || fail "смотреть вместе: комната не удалилась"
+ok "Смотреть вместе: синхронизация, пауза, защита"
+
 # Код приглашения длинный, перебор упирается в лимит
 echo "$INVITE" | grep -Eq '^[A-Z]+-[A-Z0-9]{4}-[A-Z0-9]{4}$' || fail "короткий код приглашения: $INVITE"
 limited=0

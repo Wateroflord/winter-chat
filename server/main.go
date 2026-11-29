@@ -151,6 +151,9 @@ func main() {
 		if err := ensureSpySchema(se.App); err != nil {
 			return fmt.Errorf("подготовка игры «Шпион»: %w", err)
 		}
+		if err := ensureWatchSchema(se.App); err != nil {
+			return fmt.Errorf("подготовка «Смотреть вместе»: %w", err)
+		}
 		if err := ensureSuperuser(se.App); err != nil {
 			return fmt.Errorf("создание администратора: %w", err)
 		}
@@ -161,6 +164,7 @@ func main() {
 		cleanupGames(se.App)
 		se.App.Cron().MustAdd("winter-games-cleanup", "*/10 * * * *", func() { cleanupGames(se.App) })
 		se.App.Cron().MustAdd("winter-spy", "* * * * *", func() { spyCron(se.App) })
+		se.App.Cron().MustAdd("winter-watch-cleanup", "17 * * * *", func() { watchCleanup(se.App) })
 		// Автокопия базы раз в сутки (проверка каждый час — ноутбук ночью может быть выключен).
 		se.App.Cron().MustAdd("winter-backup", "23 * * * *", func() { autoBackupIfDue(se.App) })
 		go func() {

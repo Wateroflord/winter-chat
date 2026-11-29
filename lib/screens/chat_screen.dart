@@ -33,6 +33,7 @@ import 'profile_sheet.dart';
 import 'scheduled_screen.dart';
 import 'search_screen.dart';
 import 'spy_screen.dart';
+import 'watch_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.chatId, this.embedded = false});
@@ -581,6 +582,8 @@ class _ChatScreenState extends State<ChatScreen> {
           await editGroup(context, chat);
         case 'members':
           await showMembers(context, chat);
+        case 'watch':
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => WatchScreen(chatId: chat.id, title: Api.I.chatTitle(chat))));
         case 'spy':
           await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SpyScreen(chatId: chat.id, title: Api.I.chatTitle(chat))));
         case 'add':
@@ -702,6 +705,7 @@ class _ChatScreenState extends State<ChatScreen> {
               if (chat.getListValue<String>('pins').isNotEmpty) const PopupMenuItem(value: 'pins', child: Text('Закреплённые сообщения')),
               const PopupMenuItem(value: 'style', child: Text('Оформление и настройки чата')),
               if (isGroup && !channel) const PopupMenuItem(value: 'group', child: Text('Фото и описание группы')),
+              const PopupMenuItem(value: 'watch', child: Text('🎬 Смотреть вместе')),
               if (isGroup) const PopupMenuItem(value: 'spy', child: Text('🕵️ Шпион')),
               if (isGroup) const PopupMenuItem(value: 'members', child: Text('Участники')),
               if (isGroup && !channel) const PopupMenuItem(value: 'add', child: Text('Добавить участников')),
