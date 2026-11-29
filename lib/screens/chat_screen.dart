@@ -18,6 +18,7 @@ import '../theme.dart';
 import '../util.dart';
 import '../widgets/avatar.dart';
 import '../widgets/chat_background.dart';
+import '../widgets/chess4_card.dart';
 import '../widgets/message_extras.dart';
 import '../widgets/pending_bubble.dart';
 import '../widgets/rich_text.dart';
@@ -1215,6 +1216,8 @@ class MessageBubble extends StatelessWidget {
     final d = parseDate(message.getStringValue('created'));
     final reactions = _reactions(message);
     final themeCode = Settings.parseTheme(text) == null ? null : text;
+    final chess4 = themeCode == null && text.contains('WC4POS:') ? Chess4Pos.parse(text) : null;
+    final chess4Invite = themeCode == null && chess4 == null && Chess4InviteCard.matches(text);
     final edited = message.getBoolValue('edited');
     final style = settings.bubbleStyle;
     final list = style == 3;
@@ -1354,6 +1357,10 @@ class MessageBubble extends StatelessWidget {
           for (final f in others) _FileTile(message: message, file: f),
           if (themeCode != null)
             _ThemeCard(code: themeCode, color: fg)
+          else if (chess4 != null)
+            Chess4PosCard(text: text, pos: chess4, color: fg, width: maxW - 40)
+          else if (chess4Invite)
+            Chess4InviteCard(text: text, color: fg)
           else if (text.isNotEmpty)
             RichMessageText(
               text,
@@ -1364,7 +1371,7 @@ class MessageBubble extends StatelessWidget {
           if (poll != null) PollCard(message: message, fg: fg),
           if (hasSticker) StickerView(message: message),
           if (gif != null) GifView(gif: gif, maxWidth: maxW - 20),
-          if (preview != null && text.isNotEmpty && themeCode == null)
+          if (preview != null && text.isNotEmpty && themeCode == null && chess4 == null && !chess4Invite)
             LinkPreviewCard(preview: preview, fg: fg, maxWidth: maxW, onOpen: (u) => openUrl(context, Uri.parse(u))),
           if (reactions.isNotEmpty)
             Padding(

@@ -266,6 +266,13 @@ func updateChatPreview(app core.App, msg *core.Record) {
 	if msg.GetBool("remind") {
 		text = "⏰ " + text
 	}
+	// Коды шахмат на четверых — коротко, без длинной строки букв.
+	switch {
+	case strings.Contains(text, "WC4GAME:"):
+		text = "♟ Приглашение в шахматы на четверых"
+	case strings.Contains(text, "WC4POS:"):
+		text = "♟ Позиция · шахматы на четверых"
+	}
 	if utf8.RuneCountInString(text) > 120 {
 		text = string([]rune(text)[:120]) + "…"
 	}

@@ -296,6 +296,59 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $B/api/collections/games
 [ "$code" = "204" ] || fail "удалить законченную гонку ($code)"
 ok "гонка в сапёр: личное приглашение, свой прогресс, победитель на сервере"
 
+# Шахматы на четверых по сети
+curl -s $B/api/wc/info | jq -e '.chess4.version==1' >/dev/null || fail "сервер не сообщает о шахматах на четверых"
+START='WC4POS:eyJtIjowfQ'
+C4=$(curl -s -X POST $B/api/wc/chess4/create -H "Authorization: $T1" -H "$J" \
+  -d "{\"mode\":0,\"variant\":0,\"start\":\"$START\",\"seat\":0,\"bots\":[-1,-1,1,-1],\"minutes\":1,\"inc\":2,\"clock\":\"1 мин + 2 с\",\"invite\":[\"$U2\"]}" | tee /dev/stderr)
+C4ID=$(echo "$C4" | jq -r .game.id)
+[ "$(echo "$C4" | jq -r .game.status)" = "open" ] || fail "стол на четверых: $C4"
+[ "$(echo "$C4" | jq -r '.game.seats[2].bot')" = "1" ] || fail "бот за столом: $C4"
+sleep 1
+curl -s "$B/api/collections/messages/records?filter=chat='$CHAT'&sort=-created&perPage=1" -H "Authorization: $T2" | jq -e '.items[0].text|contains("WC4GAME:")' >/dev/null || fail "приглашение на четверых не пришло в личку"
+n=$(curl -s $B/api/wc/chess4/list -H "Authorization: $T3" | jq '.items|length')
+[ "$n" = "0" ] || fail "приглашение на четверых видно постороннему ($n)"
+n=$(curl -s $B/api/wc/chess4/list -H "Authorization: $T2" | jq '.items|length')
+[ "$n" = "1" ] || fail "приглашённый не видит стол ($n)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/chess4/join -H "Authorization: $T2" -H "$J" -d "{\"id\":\"$C4ID\",\"seat\":2}")
+[ "$code" = "400" ] || fail "сел на место бота ($code)"
+R=$(curl -s -X POST $B/api/wc/chess4/join -H "Authorization: $T2" -H "$J" -d "{\"id\":\"$C4ID\",\"seat\":1}")
+[ "$(echo "$R" | jq -r '.game.seats[1].u')" = "$U2" ] && [ "$(echo "$R" | jq -r .game.status)" = "open" ] || fail "сесть за стол: $R"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/wc/chess4/start -H "Authorization: $T2" -H "$J" -d "{\"id\":\"$C4ID\"}")
+[ "$code" = "404" ] || fail "не хозяин начал партию ($code)"
+R=$(curl -s -X POST $B/api/wc/chess4/start -H "Authorization: $T1" -H "$J" -d "{\"id\":\"$C4ID\"}")
+[ "$(echo "$R" | jq -r .game.status)" = "playing" ] && [ "$(echo "$R" | jq -r '.game.seats[3].bot')" = "1" ] || fail "начать партию с ботом: $R"
+SEQ=$(echo "$R" | jq -r .game.seq)
+mv4() { curl -s -X POST $B/api/wc/chess4/move -H "Authorization: $1" -H "$J" -d "{\"id\":\"$C4ID\",\"seq\":$SEQ,\"move\":$2,\"next\":$3${4:-}}"; }
+code=$(mv4 "$T2" 1234 1 | jq -r '.status // 200')
+[ "$code" = "403" ] || fail "сходил за чужой цвет ($code)"
+code=$(mv4 "$T2" -11 1 | jq -r '.status // 200')
+[ "$code" = "400" ] || fail "флаг по времени раньше времени ($code)"
+sleep 1
+for step in "$T1 1" "$T2 2" "$T2 3" "$T1 0" "$T1 1" "$T2 2" "$T1 3" "$T2 0"; do
+  set -- $step
+  R=$(mv4 "$1" 1234 "$2")
+  NS=$(echo "$R" | jq -r .game.seq)
+  [ "$NS" = "$((SEQ+1))" ] || fail "ход на четверых ($step): $R"
+  SEQ=$NS
+done
+[ "$(echo "$R" | jq '.game.state.moves|length')" = "8" ] || fail "ходы не записались: $R"
+c0=$(echo "$R" | jq '.game.state.clocks[0]')
+[ "$c0" -gt 55000 ] && [ "$c0" -le 64000 ] || fail "часы красных: $c0"
+code=$(curl -s -X POST $B/api/wc/chess4/move -H "Authorization: $T1" -H "$J" -d "{\"id\":\"$C4ID\",\"seq\":$((SEQ-1)),\"move\":1,\"next\":1}" | jq -r '.status // 200')
+[ "$code" = "400" ] || fail "ход по старой позиции ($code)"
+R=$(mv4 "$T2" -2 0 ',"out":[1]')
+[ "$(echo "$R" | jq -r .game.state.turn)" = "0" ] && [ "$(echo "$R" | jq -r '.game.state.moves[-1]')" = "-2" ] || fail "сдаться не в свой ход: $R"
+SEQ=$(echo "$R" | jq -r .game.seq)
+R=$(mv4 "$T1" 1234 2 ',"over":true,"result":"Тест","winners":[0],"points":[30,0,4,2]')
+[ "$(echo "$R" | jq -r .game.status)" = "done" ] || fail "конец партии на четверых: $R"
+TOP=$(curl -s $B/api/wc/chess4/top -H "Authorization: $T3" | tee /dev/stderr)
+[ "$(echo "$TOP" | jq '.items|length')" = "2" ] || fail "рейтинг на четверых: $TOP"
+[ "$(echo "$TOP" | jq -r '.items[0].user')" = "$U1" ] && [ "$(echo "$TOP" | jq '.items[0].rating')" -gt 1200 ] || fail "рейтинг победителя: $TOP"
+code=$(mv4 "$T1" 1 1 | jq -r '.status // 200')
+[ "$code" = "400" ] || fail "законченную партию на четверых можно продолжить ($code)"
+ok "шахматы на четверых: стол, приглашение в личку, места, боты, часы, очередь, рейтинг"
+
 # Общие доски задач («Фокус» в КБЖУ Трекере)
 curl -s $B/api/wc/info | jq -e '.boards==1' >/dev/null || fail "сервер не сообщает о досках"
 U3=$(curl -s "$B/api/collections/users/records?filter=username='petya'" -H "Authorization: $T1" | jq -r '.items[0].id')

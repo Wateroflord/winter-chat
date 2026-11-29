@@ -20,14 +20,14 @@ String _err(Object e) {
   return Api.errorText(e);
 }
 
-/// Раздел «Друзья»: игровые вечера, статистика Dota, Winter Cloud.
+/// Раздел «Друзья»: игровые вечера, статистика Dota, Winter Cloud, рейтинг шахмат на четверых.
 class FriendsScreen extends StatelessWidget {
   const FriendsScreen({super.key, this.tab = 0});
   final int tab;
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-        length: 3,
+        length: 4,
         initialIndex: tab,
         child: Scaffold(
           appBar: AppBar(
@@ -36,9 +36,10 @@ class FriendsScreen extends StatelessWidget {
               Tab(text: '🎮 Вечера'),
               Tab(text: '📊 Dota'),
               Tab(text: '☁ Облако'),
+              Tab(text: '♟ Шахматы'),
             ]),
           ),
-          body: const TabBarView(children: [NightsTab(), DotaTab(), CloudTab()]),
+          body: const TabBarView(children: [NightsTab(), DotaTab(), CloudTab(), Chess4Tab()]),
         ),
       );
 }
@@ -868,6 +869,108 @@ class _CloudTabState extends State<CloudTab> with _Live<CloudTab>, AutomaticKeep
         onPressed: () => openUrl(context, Api.I.fileUrl(r, file, download: true)),
       ),
       onTap: () => _menu(r),
+    );
+  }
+}
+
+// ───────────────────────────── Шахматы на четверых ─────────────────────────────
+
+/// Рейтинг друзей в шахматах на четверых (партии по сети из КБЖУ Трекера) и открытые столы.
+class Chess4Tab extends StatefulWidget {
+  const Chess4Tab({super.key});
+
+  @override
+  State<Chess4Tab> createState() => _Chess4TabState();
+}
+
+class _Chess4TabState extends State<Chess4Tab> with AutomaticKeepAliveClientMixin {
+  List<Map<String, dynamic>>? top;
+  List<Map<String, dynamic>> tables = [];
+  String? error;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    try {
+      final t = await Api.I.pb.send('/api/wc/chess4/top');
+      final l = await Api.I.pb.send('/api/wc/chess4/list');
+      List<Map<String, dynamic>> items(Object? r) => [for (final i in ((r is Map ? r['items'] : null) as List? ?? const []).whereType<Map>()) Map<String, dynamic>.from(i)];
+      if (!mounted) return;
+      setState(() {
+        top = items(t);
+        tables = items(l).where((g) => g['status'] != 'done').toList();
+        error = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = _err(e));
+    }
+  }
+
+  String _tableText(Map<String, dynamic> g) {
+    final st = (g['state'] as Map?) ?? const {};
+    final mode = st['mode'] == 1 ? '2 на 2' : 'каждый сам за себя';
+    final clock = '${st['clock'] ?? ''}';
+    final seats = (g['seats'] as List? ?? const []).whereType<Map>().toList();
+    final people = [for (final s in seats) if ('${s['u'] ?? ''}'.isNotEmpty) '${s['name']}'];
+    final free = seats.where((s) => '${s['u'] ?? ''}'.isEmpty && ((s['bot'] as num?) ?? -1) < 0).length;
+    final status = g['status'] == 'open' ? (free > 0 ? 'свободно мест: $free' : 'ждёт начала') : 'идёт партия';
+    return '$mode${clock.isNotEmpty ? ' · $clock' : ''} · ${people.join(', ')} · $status';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final list = top;
+    if (error != null && list == null) return _errorCard(error!, reload);
+    if (list == null) return const Center(child: CircularProgressIndicator());
+    final me = Api.I.myId;
+    return RefreshIndicator(
+      onRefresh: reload,
+      child: ListView(padding: const EdgeInsets.all(16), children: [
+        Text('Шахматы на четверых', style: W.h2),
+        Text('Партии по сети из КБЖУ Трекера: Шахматы → Шахматы на четверых → По сети. В рейтинг идут партии, где за столом хотя бы двое друзей.', style: W.small),
+        const SizedBox(height: 12),
+        if (tables.isNotEmpty) ...[
+          Text('Столы', style: W.body.copyWith(fontWeight: FontWeight.w700)),
+          for (final g in tables)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Text('♟', style: TextStyle(fontSize: 22)),
+              title: Text(_tableText(g), style: W.body),
+            ),
+          const SizedBox(height: 8),
+        ],
+        Text('Рейтинг', style: W.body.copyWith(fontWeight: FontWeight.w700)),
+        if (list.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text('Пока никто не сыграл. Сядьте вчетвером (или вдвоём с ботами) — и здесь появится таблица.', style: W.small, textAlign: TextAlign.center),
+          ),
+        for (final (i, r) in list.indexed)
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: r['user'] == me ? W.ice.withValues(alpha: 0.14) : W.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: r['user'] == me ? W.ice : W.border),
+            ),
+            child: Row(children: [
+              SizedBox(width: 30, child: Text(i < 3 ? ['🥇', '🥈', '🥉'][i] : '${i + 1}.', style: W.body)),
+              Expanded(child: Text('${r['name']}', style: W.body.copyWith(fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
+              Text('${r['played']} парт. · ${r['wins']} поб.', style: W.small),
+              const SizedBox(width: 12),
+              Text('${r['rating']}', style: W.h2),
+            ]),
+          ),
+      ]),
     );
   }
 }

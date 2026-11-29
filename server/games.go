@@ -230,6 +230,7 @@ func registerGamesHooks(app core.App) {
 
 // cleanupGames: приглашения старше суток удаляем, брошенные партии (неделю без ходов) закрываем.
 func cleanupGames(app core.App) {
+	cleanupChess4(app)
 	now := time.Now().UTC()
 	dayAgo := now.Add(-24 * time.Hour).Format(types.DefaultDateLayout)
 	weekAgo := now.Add(-7 * 24 * time.Hour).Format(types.DefaultDateLayout)

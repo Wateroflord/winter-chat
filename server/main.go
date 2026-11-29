@@ -133,6 +133,9 @@ func main() {
 		if err := ensureGamesSchema(se.App); err != nil {
 			return fmt.Errorf("подготовка игр: %w", err)
 		}
+		if err := ensureChess4Schema(se.App); err != nil {
+			return fmt.Errorf("подготовка шахмат на четверых: %w", err)
+		}
 		if err := ensureSocialSchema(se.App); err != nil {
 			return fmt.Errorf("подготовка реакций и закрепов: %w", err)
 		}

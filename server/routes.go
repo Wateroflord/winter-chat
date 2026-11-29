@@ -47,6 +47,7 @@ func registerRoutes(app core.App) {
 				"port":      HTTPPort,
 				"addresses": vpnAddresses(),
 				"games":     gamesInfo(),
+				"chess4":    chess4Info(),
 				"social":    1,
 				"boards":    1, // общие доски задач для «Фокуса»
 				"friends":   1, // игровые вечера, Winter Cloud, Dota-статистика
@@ -60,6 +61,7 @@ func registerRoutes(app core.App) {
 		registerBackupPanelRoutes(se)
 		registerCloudRoutes(se)
 		registerExtrasRoutes(se)
+		registerChess4Routes(se)
 
 		r.POST("/api/wc/call-token", func(e *core.RequestEvent) error {
 			var body struct {
