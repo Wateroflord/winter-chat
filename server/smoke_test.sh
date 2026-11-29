@@ -306,7 +306,7 @@ C4ID=$(echo "$C4" | jq -r .game.id)
 [ "$(echo "$C4" | jq -r '.game.seats[2].bot')" = "1" ] || fail "бот за столом: $C4"
 sleep 1
 R=$(curl -s -G "$B/api/collections/messages/records" --data-urlencode "filter=chat='$CHAT' && text~'WC4GAME'" -H "Authorization: $T2")
-[ "$(echo "$R" | jq '.items|length')" = "1" ] || fail "приглашение на четверых не пришло в личку: $R"
+[ "$(echo "$R" | jq '.items|length')" = "1" ] || fail "приглашение на четверых не пришло в личку: $R; чаты: $(curl -s $B/api/collections/chats/records -H "Authorization: $T2" | jq -c '[.items[]|{id,is_group,members,last_text}]')"
 n=$(curl -s $B/api/wc/chess4/list -H "Authorization: $T3" | jq '.items|length')
 [ "$n" = "0" ] || fail "приглашение на четверых видно постороннему ($n)"
 n=$(curl -s $B/api/wc/chess4/list -H "Authorization: $T2" | jq '.items|length')

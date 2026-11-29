@@ -193,7 +193,10 @@ func variant4Name(v int) string {
 // sendDM — сообщение от from к to в их личный чат (чат создаётся, если его ещё нет).
 func sendDM(app core.App, from, to, text string) error {
 	var chat *core.Record
-	cands, _ := app.FindRecordsByFilter("chats", "is_group = false && members.id ?= {:a} && members.id ?= {:b}", "", 0, 0, dbx.Params{"a": from, "b": to})
+	cands, err := app.FindRecordsByFilter("chats", "is_group = false", "", 0, 0)
+	if err != nil {
+		return err
+	}
 	for _, c := range cands {
 		m := c.GetStringSlice("members")
 		if len(m) == 2 && contains(m, from) && contains(m, to) && c.GetString("parent") == "" {
